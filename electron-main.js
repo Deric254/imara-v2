@@ -3,9 +3,20 @@
 
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell } = require('electron');
 const path    = require('path');
-const express = require('express');
-const cors    = require('cors');
-const helmet  = require('helmet');
+
+// Start-up timing: a few lines in startup.log (in the app's data folder) say how long each step took since the
+// program started, so a slow launch on any PC shows exactly which step was slow. Never throws; stays small.
+function mark(label) {
+  try {
+    const fs = require('fs');
+    const file = path.join(app.getPath('userData'), 'startup.log');
+    if (fs.existsSync(file) && fs.statSync(file).size > 20000) fs.writeFileSync(file, '');
+    fs.appendFileSync(file, `${new Date().toISOString()} +${Math.round(process.uptime() * 1000)}ms ${label}\n`);
+  } catch (_) { /* timing must never stop the app */ }
+}
+
+// express, cors, helmet and the database code are loaded AFTER the splash is on screen (see startBackendServer):
+// loading them here made the app look dead for the first seconds, most of all on a PC that scans every file it opens.
 
 // ── Environment setup ─────────────────────────────────────────────────────────
 if (!process.env.JWT_SECRET) {
@@ -15,8 +26,6 @@ if (!process.env.JWT_SECRET) {
 }
 // Force local SQLite — Neon/Postgres not used
 process.env.NODE_ENV       = process.env.NODE_ENV       || 'production';
-
-const { initDb } = require('./backend/db');
 
 try { require('dotenv').config(); } catch (_) {}
 
@@ -281,6 +290,10 @@ function updateSplashStatus(splash, message) {
 // ── Backend server ────────────────────────────────────────────────────────────
 async function startBackendServer(onStatus = () => {}) {
   try {
+    const express = require('express');
+    const cors    = require('cors');
+    const helmet  = require('helmet');
+    const { initDb } = require('./backend/db');
     onStatus('Finding a local port...');
     serverPort = await findFreePort(9000);
 
@@ -342,7 +355,9 @@ async function startBackendServer(onStatus = () => {}) {
 
 // ── Main window ───────────────────────────────────────────────────────────────
 async function createWindow() {
+  mark('app ready');
   const splash = createSplash();
+  mark('splash created');
 
   try {
     await startBackendServer((message) => updateSplashStatus(splash, message));
@@ -354,6 +369,7 @@ async function createWindow() {
     return;
   }
 
+  mark('backend ready');
   mainWindow = new BrowserWindow({
     width: 1400, height: 900,
     minWidth: 1024, minHeight: 680,
@@ -389,6 +405,7 @@ async function createWindow() {
   mainWindow.once('ready-to-show', () => {
     clearTimeout(startupTimeout);
     splash.close();
+    mark('window visible');
     mainWindow.show();
     mainWindow.focus();
 
